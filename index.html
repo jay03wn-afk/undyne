@@ -87,13 +87,21 @@
     
     <!-- 預留的 BGM 播放器 (由於版權，這裡放置空連結，玩家可自行替換 src) -->
     <audio id="bgm" loop>
-        <!-- <source src="你的_spear_of_justice.mp3_連結" type="audio/mpeg"> -->
+        <source src="https://raw.githubusercontent.com/mdn/webaudio-examples/master/audio-analyser/viper.mp3" type="audio/mpeg">
     </audio>
 </div>
 
 <script>
-    const canvas = document.getElementById('gameCanvas');
+  const canvas = document.getElementById('gameCanvas');
     const ctx = canvas.getContext('2d');
+    
+    // --- 載入網路音效檔案 ---
+    // 對話嘟嘟聲 (短促的波聲)
+    const sfxTalk = new Audio('https://actions.google.com/sounds/v1/cartoon/pop.ogg');
+    // 擋住攻擊的聲音 (短促的嗶聲)
+    const sfxBlock = new Audio('https://actions.google.com/sounds/v1/alarms/beep_short.ogg');
+    // 受傷的聲音 (撞擊碎裂聲)
+    const sfxHurt = new Audio('https://actions.google.com/sounds/v1/impacts/crash.ogg');
     
     // --- 遊戲狀態管理 ---
     const STATE = {
@@ -147,12 +155,19 @@
     const script = [
         { type: 'dialogue', text: "七個人類靈魂...\n只要我們收集齊全...\n就能打破結界。" },
         { type: 'dialogue', text: "人類！\n納命來吧！\nNGAHHHHHHHH!!!" },
-        { type: 'wave', duration: 400, pattern: 'wave1' },
-        { type: 'dialogue', text: "你以為你能逃得掉嗎？\n只要你還是綠色的...\n你就無法逃跑！" },
-        { type: 'wave', duration: 600, pattern: 'wave2' },
-        { type: 'dialogue', text: "這就是身為皇家衛隊隊長的實力！" },
-        { type: 'wave', duration: 800, pattern: 'wave3' },
-        { type: 'dialogue', text: "（展示結束。你存活下來了！）" }
+        { type: 'wave', duration: 300, pattern: 'wave1' },
+        { type: 'dialogue', text: "還不錯嘛。\n但接下來才要動真格！\n只要你還是綠色的，你就無法逃跑！" },
+        { type: 'wave', duration: 400, pattern: 'wave2' },
+        { type: 'dialogue', text: "這點速度就想擋下我？\n試試看這招！" },
+        { type: 'wave', duration: 450, pattern: 'wave3' },
+        { type: 'dialogue', text: "看來一般的攻擊對你沒用。\n那這個呢！？\n【注意：黃色長矛必須擋反方向！】" },
+        { type: 'wave', duration: 500, pattern: 'wave4' },
+        { type: 'dialogue', text: "別太得意了！\n現在我要把它們混在一起！\nNGAHHH!!" },
+        { type: 'wave', duration: 600, pattern: 'wave5' },
+        { type: 'dialogue', text: "為了怪物們的未來...\n我絕對不會在這裡倒下！\n接下我的全力一擊吧！！！" },
+        { type: 'wave', duration: 700, pattern: 'wave6' },
+        { type: 'dialogue', text: "哈... 哈...\n你這傢伙...\n還真有一套..." },
+        { type: 'dialogue', text: "（你挺過了所有的攻擊！\n  贏得了勝利！）" }
     ];
     let scriptStep = 0;
     
@@ -365,19 +380,40 @@
         const cx = 320;
         const cy = 200;
         
-        // 簡單的生成器邏輯
-        if (currentWave === 'wave1') {
-            if (frameCount % 45 === 0) spawnSpear(0, 5); // 一直從上面來
-        } else if (currentWave === 'wave2') {
-            if (frameCount % 30 === 0) {
-                let randomDir = Math.floor(Math.random() * 4);
-                spawnSpear(randomDir, 6);
-            }
-        } else if (currentWave === 'wave3') {
-            if (frameCount % 25 === 0) {
-                // 順時針螺旋
-                let dir = Math.floor(frameCount / 25) % 4;
-                spawnSpear(dir, 7);
+        // 修正 Bug：只有在波次時間大於 0 時才生成長矛，時間到就停止生成
+        if (waveTimer > 0) {
+            if (currentWave === 'wave1') {
+                if (frameCount % 45 === 0) spawnSpear(0, 5); // 基礎：只從上方
+            } else if (currentWave === 'wave2') {
+                if (frameCount % 30 === 0) {
+                    let randomDir = Math.floor(Math.random() * 4);
+                    spawnSpear(randomDir, 6); // 隨機方向
+                }
+            } else if (currentWave === 'wave3') {
+                if (frameCount % 20 === 0) {
+                    let dir = Math.floor(frameCount / 20) % 4;
+                    spawnSpear(dir, 7); // 順時針螺旋
+                }
+            } else if (currentWave === 'wave4') {
+                if (frameCount % 35 === 0) {
+                    // 引入黃色長矛 (需要擋反方向)
+                    let randomDir = Math.floor(Math.random() * 4);
+                    spawnSpear(randomDir, 5, true); 
+                }
+            } else if (currentWave === 'wave5') {
+                if (frameCount % 25 === 0) {
+                    // 藍黃混合雙打
+                    let randomDir = Math.floor(Math.random() * 4);
+                    let isYellow = Math.random() > 0.5;
+                    spawnSpear(randomDir, 6, isYellow);
+                }
+            } else if (currentWave === 'wave6') {
+                if (frameCount % 15 === 0) {
+                    // 終極大招：高速隨機
+                    let randomDir = Math.floor(Math.random() * 4);
+                    let isYellow = Math.random() > 0.7; // 70% 機率是黃矛
+                    spawnSpear(randomDir, 8, isYellow);
+                }
             }
         }
         
@@ -398,15 +434,21 @@
                 // 判定護盾是否擋住
                 let blocked = false;
                 if (!s.isYellow && player.shieldDir === s.dir) blocked = true;
-                // 黃色長矛會反轉方向，這裡作為進階挑戰可擴充
+                
+                // 黃色長矛判定：必須擋「反方向」
+                if (s.isYellow) {
+                    let oppositeDir = (s.dir + 2) % 4; // 取得反方向 (上0下2, 右1左3)
+                    if (player.shieldDir === oppositeDir) blocked = true;
+                }
                 
                 if (blocked) {
-                    // 擋下攻擊！
                     flashTime = 5;
-                    // 可在此處播放 'ding' 音效
+                    sfxBlock.currentTime = 0;
+                    sfxBlock.play().catch(e => {});
                 } else {
-                    // 受傷
                     if (player.invincibleTimer <= 0) {
+                        sfxHurt.currentTime = 0;
+                        sfxHurt.play().catch(e => {});
                         player.hp -= 4;
                         shakeTime = 10; // 畫面震動
                         player.invincibleTimer = 30; // 無敵幀
@@ -465,6 +507,9 @@
             if (frameCount % typingSpeed === 0 && currentCharIndex < dialogueLines[currentLineIndex].length) {
                 currentCharIndex++;
                 // 可在此播放講話的嘟嘟聲
+                let talkClone = sfxTalk.cloneNode();
+                talkClone.volume = 0.5; // 音量調小一點避免太吵
+                talkClone.play().catch(e => {});
             }
             
             ctx.fillStyle = '#FFF';
