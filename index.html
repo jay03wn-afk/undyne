@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Undyne Boss Fight - Green Soul</title>
+    <style>
+        @font-face {
+            font-family: 'Undertale';
+            /* 使用類似 Undertale 的像素字體，若無則降級為 monospace */
+            src: local('Courier New'); 
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #000;
+            color: #fff;
+            font-family: 'Undertale', 'Courier New', Courier, monospace;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+        #game-container {
+            position: relative;
+            width: 640px;
+            height: 480px;
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.1);
+        }
+        canvas {
+            display: block;
+            image-rendering: pixelated; /* 保持像素風格不模糊 */
+        }
+        #start-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+        .btn {
+            background: transparent;
+            color: #fff;
+            border: 2px solid #fff;
+            padding: 10px 20px;
+            font-family: 'Undertale', 'Courier New', Courier, monospace;
+            font-size: 24px;
+            cursor: pointer;
+            margin-top: 20px;
+            transition: 0.2s;
+        }
+        .btn:hover {
+            background: #fff;
+            color: #000;
+        }
+        #audio-hint {
+            margin-top: 15px;
+            font-size: 14px;
+            color: #888;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <!-- 遊戲開始前導畫面，用於解決瀏覽器自動播放音效限制 -->
+    <div id="start-screen">
+        <h1 style="letter-spacing: 5px;">UNDYNE</h1>
+        <p>「七個人類的靈魂...」</p>
+        <button class="btn" onclick="startGame()">保持決心 (START)</button>
+        <div id="audio-hint">
+            * 提示：請使用鍵盤 上、下、左、右 鍵來控制護盾方向。<br>
+            * 若要加入原版 BGM (Spear of Justice)，請在原始碼中替換音檔連結。
+        </div>
+    </div>
+    
+    <canvas id="gameCanvas" width="640" height="480"></canvas>
+    
+    <!-- 預留的 BGM 播放器 (由於版權，這裡放置空連結，玩家可自行替換 src) -->
+    <audio id="bgm" loop>
+        <!-- <source src="你的_spear_of_justice.mp3_連結" type="audio/mpeg"> -->
+    </audio>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // --- 遊戲狀態管理 ---
+    const STATE = {
+        TITLE: 0,
+        DIALOGUE: 1,
+        DEFEND: 2, // 綠色靈魂擋槍階段
+        MENU: 3,
+        GAMEOVER: 4
+    };
+    let currentState = STATE.TITLE;
+    
+    // --- 全局變數 ---
+    let frameCount = 0;
+    let shakeTime = 0;
+    let flashTime = 0; // 擋住攻擊時的閃爍
+    
+    // 玩家屬性
+    const player = {
+        hp: 20,
+        maxHp: 20,
+        name: "CHARA",
+        lv: 1,
+        shieldDir: 0, // 0:上, 1:右, 2:下, 3:左
+        invincibleTimer: 0
+    };
+    
+    // 戰鬥框 (Arena)
+    const arena = {
+        x: 240,
+        y: 160,
+        w: 160,
+        h: 160,
+        targetX: 240,
+        targetY: 160,
+        targetW: 160,
+        targetH: 160
+    };
+    
+    // 攻擊相關
+    let spears = [];
+    let currentWave = 0;
+    let waveTimer = 0;
+    
+    // 對話系統
+    let dialogueLines = [];
+    let currentLineIndex = 0;
+    let currentCharIndex = 0;
+    let typingSpeed = 2; // 每 N 幀印出一個字
+    
+    // --- 腳本與波次設定 ---
+    const script = [
+        { type: 'dialogue', text: "七個人類靈魂...\n只要我們收集齊全...\n就能打破結界。" },
+        { type: 'dialogue', text: "人類！\n納命來吧！\nNGAHHHHHHHH!!!" },
+        { type: 'wave', duration: 400, pattern: 'wave1' },
+        { type: 'dialogue', text: "你以為你能逃得掉嗎？\n只要你還是綠色的...\n你就無法逃跑！" },
+        { type: 'wave', duration: 600, pattern: 'wave2' },
+        { type: 'dialogue', text: "這就是身為皇家衛隊隊長的實力！" },
+        { type: 'wave', duration: 800, pattern: 'wave3' },
+        { type: 'dialogue', text: "（展示結束。你存活下來了！）" }
+    ];
+    let scriptStep = 0;
+    
+    // --- 輸入監聽 ---
+    document.addEventListener('keydown', (e) => {
+        if (currentState === STATE.DEFEND) {
+            if (e.key === 'ArrowUp' || e.key === 'w') player.shieldDir = 0;
+            if (e.key === 'ArrowRight' || e.key === 'd') player.shieldDir = 1;
+            if (e.key === 'ArrowDown' || e.key === 's') player.shieldDir = 2;
+            if (e.key === 'ArrowLeft' || e.key === 'a') player.shieldDir = 3;
+        } else if (currentState === STATE.DIALOGUE) {
+            if (e.key === 'z' || e.key === 'Enter') {
+                // 加速對話或進入下一句
+                if (currentCharIndex < dialogueLines[currentLineIndex].length) {
+                    currentCharIndex = dialogueLines[currentLineIndex].length;
+                } else {
+                    nextDialogue();
+                }
+            }
+        } else if (currentState === STATE.GAMEOVER) {
+            if (e.key === 'z' || e.key === 'Enter') {
+                resetGame();
+                startGame();
+            }
+        }
+    });
+    
+    function startGame() {
+        document.getElementById('start-screen').style.display = 'none';
+        document.getElementById('bgm').play().catch(e => console.log("BGM播放被阻擋，需互動或更換有效來源。"));
+        resetGame();
+        processScript();
+        gameLoop();
+    }
+    
+    function resetGame() {
+        player.hp = player.maxHp;
+        scriptStep = 0;
+        spears = [];
+    }
+    
+    // --- 核心邏輯處理 ---
+    function processScript() {
+        if (scriptStep >= script.length) return;
+        
+        const currentAction = script[scriptStep];
+        
+        if (currentAction.type === 'dialogue') {
+            currentState = STATE.DIALOGUE;
+            dialogueLines = currentAction.text.split('\n');
+            currentLineIndex = 0;
+            currentCharIndex = 0;
+            
+            // 放大戰鬥框變成對話框
+            arena.targetX = 30;
+            arena.targetY = 250;
+            arena.targetW = 580;
+            arena.targetH = 150;
+            
+        } else if (currentAction.type === 'wave') {
+            currentState = STATE.DEFEND;
+            waveTimer = currentAction.duration;
+            currentWave = currentAction.pattern;
+            spears = [];
+            
+            // 縮小戰鬥框變成綠色靈魂防禦框
+            arena.targetX = 280;
+            arena.targetY = 160;
+            arena.targetW = 80;
+            arena.targetH = 80;
+        }
+    }
+    
+    function nextDialogue() {
+        currentLineIndex++;
+        currentCharIndex = 0;
+        if (currentLineIndex >= dialogueLines.length) {
+            scriptStep++;
+            processScript();
+        }
+    }
+    
+    // --- 繪圖函數 ---
+    function drawRect(x, y, w, h, color, fill = true, lineWidth = 4) {
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lineWidth;
+        if (fill) ctx.fillRect(x, y, w, h);
+        else ctx.strokeRect(x, y, w, h);
+    }
+    
+    function drawHeart(x, y, color) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        // 簡單的像素愛心繪製法
+        ctx.moveTo(x, y + 5);
+        ctx.lineTo(x - 10, y - 5);
+        ctx.lineTo(x - 5, y - 10);
+        ctx.lineTo(x, y - 5);
+        ctx.lineTo(x + 5, y - 10);
+        ctx.lineTo(x + 10, y - 5);
+        ctx.closePath();
+        ctx.fill();
+    }
+    
+    function drawShield(x, y, dir, isFlashing) {
+        ctx.strokeStyle = isFlashing ? '#FFF' : '#00A2E8'; // 閃爍白，平常青藍色
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        const dist = 25; // 護盾距離中心
+        const len = 15;  // 護盾半長度
+        
+        if (dir === 0) { // 上
+            ctx.moveTo(x - len, y - dist);
+            ctx.lineTo(x + len, y - dist);
+        } else if (dir === 1) { // 右
+            ctx.moveTo(x + dist, y - len);
+            ctx.lineTo(x + dist, y + len);
+        } else if (dir === 2) { // 下
+            ctx.moveTo(x - len, y + dist);
+            ctx.lineTo(x + len, y + dist);
+        } else if (dir === 3) { // 左
+            ctx.moveTo(x - dist, y - len);
+            ctx.lineTo(x - dist, y + len);
+        }
+        ctx.stroke();
+    }
+    
+    function drawSpear(spear) {
+        ctx.save();
+        ctx.translate(spear.x, spear.y);
+        
+        // 根據來源方向旋轉長矛指向中心
+        let angle = 0;
+        if (spear.dir === 0) angle = Math.PI / 2; // 從上來，朝下指
+        if (spear.dir === 1) angle = Math.PI;     // 從右來，朝左指
+        if (spear.dir === 2) angle = -Math.PI / 2; // 從下來，朝上指
+        if (spear.dir === 3) angle = 0;           // 從左來，朝右指
+        
+        ctx.rotate(angle);
+        
+        ctx.fillStyle = spear.isYellow ? '#FFFF00' : '#00A2E8';
+        
+        // 繪製像素風格的長矛
+        ctx.beginPath();
+        ctx.moveTo(0, -2);
+        ctx.lineTo(15, -2);
+        ctx.lineTo(15, -6);
+        ctx.lineTo(25, 0); // 矛尖
+        ctx.lineTo(15, 6);
+        ctx.lineTo(15, 2);
+        ctx.lineTo(0, 2);
+        ctx.closePath();
+        ctx.fill();
+        
+        ctx.restore();
+    }
+    
+    function drawUI() {
+        // 底部玩家資訊
+        ctx.fillStyle = '#FFF';
+        ctx.font = '20px Undertale, Courier New';
+        ctx.textAlign = 'left';
+        ctx.fillText(`${player.name}   LV ${player.lv}`, 30, 420);
+        
+        // 血條文字
+        ctx.fillStyle = '#FFF';
+        ctx.font = '16px Undertale, Courier New';
+        ctx.fillText(`HP`, 250, 420);
+        
+        // 血條背景 (紅)
+        drawRect(280, 405, player.maxHp * 1.5, 20, '#FF0000', true);
+        // 血條前景 (黃)
+        drawRect(280, 405, player.hp * 1.5, 20, '#FFFF00', true);
+        
+        // 數字
+        ctx.fillStyle = '#FFF';
+        ctx.fillText(`${player.hp} / ${player.maxHp}`, 280 + player.maxHp * 1.5 + 15, 420);
+        
+        // 模擬按鈕 (視覺裝飾)
+        const btnY = 440;
+        ctx.strokeStyle = '#FFA500'; // 橘色邊框代表選擇中
+        ctx.lineWidth = 2;
+        
+        // 僅為畫面裝飾，增強帶入感
+        ctx.fillStyle = '#FF8C00'; ctx.fillText('FIGHT', 50, btnY);
+        ctx.fillStyle = '#FFF'; ctx.fillText('ACT', 200, btnY);
+        ctx.fillStyle = '#FFF'; ctx.fillText('ITEM', 350, btnY);
+        ctx.fillStyle = '#FFF'; ctx.fillText('MERCY', 500, btnY);
+    }
+    
+    // --- 波次生成邏輯 ---
+    function spawnSpear(dir, speed, isYellow = false) {
+        const dist = 300; // 初始距離
+        let cx = 320;
+        let cy = 200;
+        let x = cx, y = cy;
+        
+        if (dir === 0) y = cy - dist; // 上
+        if (dir === 1) x = cx + dist; // 右
+        if (dir === 2) y = cy + dist; // 下
+        if (dir === 3) x = cx - dist; // 左
+        
+        spears.push({
+            x: x, y: y, dir: dir, speed: speed, distance: dist, active: true, isYellow: isYellow
+        });
+    }
+    
+    function runWavePattern() {
+        const cx = 320;
+        const cy = 200;
+        
+        // 簡單的生成器邏輯
+        if (currentWave === 'wave1') {
+            if (frameCount % 45 === 0) spawnSpear(0, 5); // 一直從上面來
+        } else if (currentWave === 'wave2') {
+            if (frameCount % 30 === 0) {
+                let randomDir = Math.floor(Math.random() * 4);
+                spawnSpear(randomDir, 6);
+            }
+        } else if (currentWave === 'wave3') {
+            if (frameCount % 25 === 0) {
+                // 順時針螺旋
+                let dir = Math.floor(frameCount / 25) % 4;
+                spawnSpear(dir, 7);
+            }
+        }
+        
+        // 更新長矛位置
+        for (let i = spears.length - 1; i >= 0; i--) {
+            let s = spears[i];
+            s.distance -= s.speed;
+            
+            if (s.dir === 0) s.y += s.speed;
+            if (s.dir === 1) s.x -= s.speed;
+            if (s.dir === 2) s.y -= s.speed;
+            if (s.dir === 3) s.x += s.speed;
+            
+            // 碰撞判定 (接近中心點)
+            if (s.distance <= 25 && s.active) {
+                s.active = false;
+                
+                // 判定護盾是否擋住
+                let blocked = false;
+                if (!s.isYellow && player.shieldDir === s.dir) blocked = true;
+                // 黃色長矛會反轉方向，這裡作為進階挑戰可擴充
+                
+                if (blocked) {
+                    // 擋下攻擊！
+                    flashTime = 5;
+                    // 可在此處播放 'ding' 音效
+                } else {
+                    // 受傷
+                    if (player.invincibleTimer <= 0) {
+                        player.hp -= 4;
+                        shakeTime = 10; // 畫面震動
+                        player.invincibleTimer = 30; // 無敵幀
+                        
+                        if (player.hp <= 0) {
+                            player.hp = 0;
+                            currentState = STATE.GAMEOVER;
+                        }
+                    }
+                }
+            }
+            
+            // 移除已經進入中心深處的長矛
+            if (s.distance < -10) {
+                spears.splice(i, 1);
+            }
+        }
+    }
+    
+    // --- 遊戲主迴圈 ---
+    function gameLoop() {
+        // 清除畫面
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        // 處理畫面震動 (Screen Shake)
+        ctx.save();
+        if (shakeTime > 0) {
+            let dx = (Math.random() - 0.5) * 10;
+            let dy = (Math.random() - 0.5) * 10;
+            ctx.translate(dx, dy);
+            shakeTime--;
+        }
+        
+        // 平滑漸變戰鬥框大小 (Tweening)
+        arena.x += (arena.targetX - arena.x) * 0.2;
+        arena.y += (arena.targetY - arena.y) * 0.2;
+        arena.w += (arena.targetW - arena.w) * 0.2;
+        arena.h += (arena.targetH - arena.h) * 0.2;
+        
+        // 繪製對戰框邊界
+        drawRect(arena.x, arena.y, arena.w, arena.h, '#FFF', false, 4);
+        
+        // 根據狀態繪製內容
+        if (currentState === STATE.DIALOGUE) {
+            // 繪製Undyne (簡單的象徵文字或輪廓，因為無法載入圖檔)
+            ctx.fillStyle = '#FFF';
+            ctx.font = '24px Undertale, Courier New';
+            ctx.textAlign = 'center';
+            ctx.fillText("* 恩黛因 充滿了決心。", 320, 100);
+            
+            // 繪製紅心 (玩家)
+            drawHeart(arena.x + 30, arena.y + 30, '#FF0000');
+            
+            // 打字機效果
+            if (frameCount % typingSpeed === 0 && currentCharIndex < dialogueLines[currentLineIndex].length) {
+                currentCharIndex++;
+                // 可在此播放講話的嘟嘟聲
+            }
+            
+            ctx.fillStyle = '#FFF';
+            ctx.font = '24px Undertale, Courier New';
+            ctx.textAlign = 'left';
+            let textToDraw = dialogueLines[currentLineIndex].substring(0, currentCharIndex);
+            
+            // 支援多行顯示
+            const words = textToDraw.split('');
+            let lineX = arena.x + 60;
+            let lineY = arena.y + 40;
+            for(let i=0; i<words.length; i++){
+                ctx.fillText(words[i], lineX, lineY);
+                lineX += 20; // 字距
+                if(lineX > arena.x + arena.w - 40){
+                    lineX = arena.x + 60;
+                    lineY += 30; // 行距
+                }
+            }
+            
+            // 提示按 Z 繼續
+            if (currentCharIndex === dialogueLines[currentLineIndex].length && frameCount % 60 < 30) {
+                 ctx.fillStyle = '#888';
+                 ctx.font = '16px Undertale, Courier New';
+                 ctx.fillText("[按 Z 繼續]", arena.x + arena.w - 120, arena.y + arena.h - 20);
+            }
+            
+        } else if (currentState === STATE.DEFEND) {
+            const cx = 320;
+            const cy = 200;
+            
+            // 繪製Undyne象徵
+            ctx.fillStyle = '#FFF';
+            ctx.font = '20px Undertale, Courier New';
+            ctx.textAlign = 'center';
+            ctx.fillText("UNDYNE", 320, 80);
+            
+            // 波次邏輯
+            runWavePattern();
+            waveTimer--;
+            if (waveTimer <= 0 && spears.length === 0) {
+                scriptStep++;
+                processScript();
+            }
+            
+            // 繪製玩家 (綠色靈魂)
+            // 受傷閃爍判定
+            let isVisible = true;
+            if (player.invincibleTimer > 0) {
+                player.invincibleTimer--;
+                if (Math.floor(player.invincibleTimer / 4) % 2 === 0) isVisible = false;
+            }
+            
+            if (isVisible) {
+                drawHeart(cx, cy, '#00FF00'); // 綠色靈魂
+                let isFlashing = flashTime > 0;
+                drawShield(cx, cy, player.shieldDir, isFlashing); // 護盾
+            }
+            if(flashTime > 0) flashTime--;
+            
+            // 繪製長矛
+            spears.forEach(s => {
+                if(s.active) drawSpear(s);
+            });
+            
+        } else if (currentState === STATE.GAMEOVER) {
+            ctx.fillStyle = '#FFF';
+            ctx.font = '40px Undertale, Courier New';
+            ctx.textAlign = 'center';
+            ctx.fillText("GAME OVER", 320, 200);
+            
+            ctx.font = '20px Undertale, Courier New';
+            ctx.fillText("保持決心... (按 Z 重新開始)", 320, 260);
+        }
+        
+        ctx.restore(); // 恢復畫面震動的 translate
+        
+        // 繪製固定UI
+        if(currentState !== STATE.GAMEOVER && currentState !== STATE.TITLE) {
+            drawUI();
+        }
+        
+        frameCount++;
+        requestAnimationFrame(gameLoop);
+    }
+    
+</script>
+</body>
+</html>
